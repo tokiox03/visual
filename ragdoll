@@ -1,0 +1,172 @@
+-- by tokiox/bed
+-- selling more in https://discord.gg/AYW3MNAA
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local LocalPlayer = Players.LocalPlayer
+
+
+local toggleKey = Enum.KeyCode.V
+local RAGDOLL_DURATION = 4.5
+local NOTIFY_DURATION = 8
+
+local function getClosestPlayerName()
+    local myPos = LocalPlayer.Character and LocalPlayer.Character.PrimaryPart and LocalPlayer.Character.PrimaryPart.Position or Vector3.new(0,0,0)
+    local closest = "Someone"
+    local bestDist = math.huge
+    for _, plr in Players:GetPlayers() do
+        if plr ~= LocalPlayer and plr.Character and plr.Character.PrimaryPart then
+            local dist = (plr.Character.PrimaryPart.Position - myPos).Magnitude
+            if dist < bestDist then
+                bestDist = dist
+                closest = plr.Name
+            end
+        end
+    end
+    return closest
+end
+
+
+local function setControls(enabled)
+    local PlayerModule = LocalPlayer:WaitForChild("PlayerScripts"):FindFirstChild("PlayerModule")
+    if PlayerModule then
+        local controls = require(PlayerModule):GetControls()
+        if enabled then controls:Enable() else controls:Disable() end
+    end
+end
+
+local function showFinalOriginalNotification(adminName)
+    local existing = LocalPlayer.PlayerGui:FindFirstChild("FinalCorrectNotify")
+    if existing then existing:Destroy() end
+
+    local sgNotify = Instance.new("ScreenGui", LocalPlayer.PlayerGui)
+    sgNotify.Name = "FinalCorrectNotify"
+    sgNotify.IgnoreGuiInset = true
+
+    local label = Instance.new("TextLabel", sgNotify)
+    label.Size = UDim2.new(1, 0, 0, 100)
+    label.Position = UDim2.new(0, 0, 0.82, 0)
+    label.BackgroundTransparency = 1
+    label.Text = adminName .. " ran \"ragdoll\" on you! You'll get back up soon."
+    label.TextColor3 = Color3.new(1, 1, 1)
+    label.Font = Enum.Font.GothamBold
+    label.TextSize = 38.75
+    label.RichText = true
+
+    local stroke = Instance.new("UIStroke", label)
+    stroke.Thickness = 1.68 -- 5% dicker
+    stroke.Transparency = 0.15
+    stroke.Color = Color3.new(0, 0, 0)
+
+    task.delay(NOTIFY_DURATION, function()
+        local info = TweenInfo.new(0.6)
+        TweenService:Create(label, info, {TextTransparency = 1}):Play()
+        TweenService:Create(stroke, info, {Transparency = 1}):Play()
+        task.wait(0.6)
+        sgNotify:Destroy()
+    end)
+end
+
+-- Ragdoll Client logik
+local function applyRagdoll()
+    local char = LocalPlayer.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not char or not hum or hum:GetState() == Enum.HumanoidStateType.Physics then return end
+
+    showFinalOriginalNotification(getClosestPlayerName())
+    hum.BreakJointsOnDeath = false
+    setControls(false)
+
+    local joints = {}
+    local bodyParts = {}
+
+    for _, motor in pairs(char:GetDescendants()) do
+        if motor:IsA("Motor6D") then
+            local p0, p1 = motor.Part0, motor.Part1
+            if p0 and p1 then
+                local att0, att1 = Instance.new("Attachment", p0), Instance.new("Attachment", p1)
+                att0.CFrame = motor.C0; att1.CFrame = motor.C1
+                local constraint = motor.Name == "Root" and Instance.new("HingeConstraint") or Instance.new("BallSocketConstraint")
+                constraint.Attachment0 = att0; constraint.Attachment1 = att1; constraint.Parent = motor.Parent
+                local noCol = Instance.new("NoCollisionConstraint", motor.Parent)
+                noCol.Part0 = p0; noCol.Part1 = hum.RootPart
+                motor.Enabled = false
+                table.insert(bodyParts, p1)
+                table.insert(joints, {motor, att0, att1, constraint, noCol})
+            end
+        end
+    end
+    hum:ChangeState(Enum.HumanoidStateType.Physics)
+    local shaking = true
+    task.spawn(function()
+        while shaking do
+            for _, part in pairs(bodyParts) do
+                if part:IsA("BasePart") then part.AssemblyLinearVelocity += Vector3.new(math.random(-2, 2), 0, math.random(-2, 2)) end
+            end
+            task.wait(0.1)
+        end
+    end)
+    task.delay(RAGDOLL_DURATION, function()
+        shaking = false
+        for _, v in pairs(joints) do v[4]:Destroy(); v[5]:Destroy(); v[2]:Destroy(); v[3]:Destroy(); v[1].Enabled = true end
+        hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+        setControls(true)
+    end)
+end
+
+-- ==================== GUI ====================
+local MainGui = Instance.new("ScreenGui", LocalPlayer.PlayerGui)
+MainGui.ResetOnSpawn = false
+
+local Frame = Instance.new("Frame", MainGui)
+Frame.Size = UDim2.new(0, 220, 0, 130) -- Kleiner, da nur noch Ragdoll
+Frame.Position = UDim2.new(0.5, -110, 0.5, -65)
+Frame.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+Frame.Active = true
+Instance.new("UICorner", Frame).CornerRadius = UDim.new(0, 12)
+
+local dragStart, startPos, dragging
+Frame.InputBegan:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 then dragging = true; dragStart = i.Position; startPos = Frame.Position end end)
+UserInputService.InputChanged:Connect(function(i) if dragging and i.UserInputType == Enum.UserInputType.MouseMovement then
+    local delta = i.Position - dragStart
+    Frame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+end end)
+UserInputService.InputEnded:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end end)
+
+-- Keybind TextBox 
+local KeyInput = Instance.new("TextBox", Frame)
+KeyInput.Size = UDim2.new(0, 35, 0, 25)
+KeyInput.Position = UDim2.new(0, 10, 0, 8)
+KeyInput.Text = "V"
+KeyInput.Font = Enum.Font.GothamBold
+KeyInput.BackgroundColor3 = Color3.fromRGB(40, 40, 40)
+KeyInput.TextColor3 = Color3.new(1, 1, 1)
+Instance.new("UICorner", KeyInput)
+KeyInput.FocusLost:Connect(function() if #KeyInput.Text == 1 then toggleKey = Enum.KeyCode[KeyInput.Text:upper()] end end)
+
+-- X close button
+local CloseBtn = Instance.new("TextButton", Frame)
+CloseBtn.Size = UDim2.new(0, 25, 0, 25)
+CloseBtn.Position = UDim2.new(1, -35, 0, 8)
+CloseBtn.Text = "X"
+CloseBtn.Font = Enum.Font.GothamBold
+CloseBtn.BackgroundColor3 = Color3.fromRGB(150, 0, 0)
+CloseBtn.TextColor3 = Color3.new(1, 1, 1)
+Instance.new("UICorner", CloseBtn)
+CloseBtn.MouseButton1Click:Connect(function() MainGui.Enabled = false end)
+
+local Title = Instance.new("TextLabel", Frame)
+Title.Size = UDim2.new(1, 0, 0, 40); Title.Text = "Bed hub"; Title.Font = Enum.Font.GothamBold; Title.TextColor3 = Color3.new(1,1,1); Title.BackgroundTransparency = 1
+
+local RagdollBtn = Instance.new("TextButton", Frame)
+RagdollBtn.Size = UDim2.new(0.85, 0, 0, 45); RagdollBtn.Position = UDim2.new(0.075, 0, 0, 65); RagdollBtn.BackgroundColor3 = Color3.fromRGB(130, 70, 190); RagdollBtn.Text = "Ragdoll"; RagdollBtn.Font = Enum.Font.GothamBold; RagdollBtn.TextColor3 = Color3.new(1,1,1)
+Instance.new("UICorner", RagdollBtn)
+RagdollBtn.MouseButton1Click:Connect(applyRagdoll)
+
+-- Keybind 
+UserInputService.InputBegan:Connect(function(i, g) 
+    if not g and i.KeyCode == toggleKey then 
+        applyRagdoll()
+    end 
+end)
